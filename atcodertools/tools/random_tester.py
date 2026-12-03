@@ -13,29 +13,38 @@ from atcodertools.fileutils.create_contest_file import create_code
 from atcodertools.tools.compiler import _compile, BadStatusCodeException
 
 
-def prepare_random_test_files(problem_dir, main_source, constants, config):
+def prepare_random_test_files(problem_dir, main_source, constants, config, input_format=None):
     """Keep user-written helpers intact when gen is run again."""
     main_style = config.code_style_config
-    generator_lang = config.random_test_config.generator_language
+    random_config = config.random_test_config
+    generator_lang = random_config.generator_language
     generator_style = config.generator_code_style_config
     if generator_style is None:
         generator_style = (main_style if main_style.lang == generator_lang
                            else CodeStyleConfig(lang=generator_lang.name))
     naive_path = Path(problem_dir) / main_style.lang.get_code_filename("naive")
     generator_path = Path(problem_dir) / config.random_test_config.generator_filename
+
+    def render_source(style, template_file, format_=None):
+        template = Path(template_file or style.template_file).read_text()
+        return style.code_generator(CodeGenArgs(template, format_, constants, style))
+
     if not naive_path.exists():
-        create_code(main_source, str(naive_path))
+        source = (render_source(main_style, random_config.naive_template_file, input_format)
+                  if random_config.naive_template_file else main_source)
+        create_code(source, str(naive_path))
         logger.info("Saved naive source to {}".format(naive_path))
     if not generator_path.exists():
-        template = Path(generator_style.template_file).read_text()
-        source = generator_style.code_generator(CodeGenArgs(template, None, constants, generator_style))
+        source = render_source(generator_style, random_config.generator_template_file)
         create_code(source, str(generator_path))
         logger.info("Saved generator source to {}".format(generator_path))
-    for filename in (config.random_test_config.judge_filename, config.random_test_config.interactor_filename):
-        if filename and not (Path(problem_dir) / filename).exists():
+    for filename, template_file in (
+            (random_config.judge_filename or main_style.lang.get_code_filename("judge"), random_config.judge_template_file),
+            (random_config.interactor_filename or main_style.lang.get_code_filename("interactor"), random_config.interactor_template_file)):
+        if not (Path(problem_dir) / filename).exists():
             language = source_language(filename)
             style = main_style if main_style.lang == language else CodeStyleConfig(lang=language.name)
-            source = style.code_generator(CodeGenArgs(Path(style.template_file).read_text(), None, constants, style))
+            source = render_source(style, template_file)
             create_code(source, str(Path(problem_dir) / filename))
             logger.info("Saved judge source to {}".format(filename))
 
@@ -70,38 +79,32 @@ def _save_failure(cwd, input_path, results, case_number):
 
 
 def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=None,
-                     judge_command=None, interactor_command=None):
+                     judge_command=None, interactor_command=None, mode="normal"):
     """Compile each program once, then stop at the first discrepancy or execution failure."""
     cwd = os.path.abspath(cwd)
     random_config = config.random_test_config
     generator_lang = random_config.generator_language
     generator_name = Path(random_config.generator_filename).stem
-    judge_source = random_config.judge_filename
-    interactor_source = random_config.interactor_filename
-    mode = random_config.mode
+    judge_source = None
+    interactor_source = None
     if mode == "normal":
-        judge_source = interactor_source = judge_command = interactor_command = None
+        if judge_command or interactor_command:
+            logger.error("Normal mode cannot use a judge or interactor command; select --random-test-mode")
+            return False
     elif mode == "judge":
-        interactor_source = interactor_command = None
-        if not (judge_source or judge_command):
-            logger.error("Judge mode requires judge_filename or --judge-exec")
+        if interactor_command:
+            logger.error("Judge mode cannot use an interactor command")
             return False
+        judge_source = random_config.judge_filename or metadata.lang.get_code_filename("judge")
     elif mode == "interactive":
-        judge_source = judge_command = None
-        if not (interactor_source or interactor_command):
-            logger.error("Interactive mode requires interactor_filename or --interactor-exec")
+        if judge_command:
+            logger.error("Interactive mode cannot use a judge command")
             return False
-    if mode == "auto" and not any((judge_source, interactor_source, judge_command, interactor_command)):
-        if metadata.problem_type == "interactive":
-            logger.error("Interactive problem detected: configure interactor_filename or --interactor-exec")
-            return False
-        if metadata.problem_type == "output_validation":
-            logger.info("Multiple valid outputs detected; normal comparison selected. "
-                        "Use judge_filename or --judge-exec to validate alternative outputs.")
-    interactive = interactor_command is not None or interactor_source is not None
-    if (judge_command or judge_source) and interactive:
-        logger.error("Choose either an output judge or an interactor")
+        interactor_source = random_config.interactor_filename or metadata.lang.get_code_filename("interactor")
+    else:
+        logger.error("Random-test mode must be normal, judge or interactive")
         return False
+    interactive = mode == "interactive"
     programs = [(generator_name, generator_lang)]
     if not interactive:
         programs.insert(0, ("naive", metadata.lang))
@@ -113,8 +116,8 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
         programs.insert(0, ("main", metadata.lang))
     for name, lang in programs:
         if not (Path(cwd) / lang.get_code_filename(name)).is_file():
-            logger.error("Missing source: {}. Enable [random_test] enabled = true and run gen, "
-                         "or create the file yourself.".format(lang.get_code_filename(name)))
+            logger.error("Missing source: {}. Create this file, or configure its filename and enable "
+                         "[random_test] before running gen.".format(lang.get_code_filename(name)))
             return False
     try:
         for name, lang in programs:

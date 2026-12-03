@@ -1,4 +1,5 @@
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +21,10 @@ from atcodertools.constprediction.models.problem_constant_set import ProblemCons
 from atcodertools.constprediction.problem_type_prediction import predict_problem_type
 from atcodertools.executils.run_program import ExecResult, ExecStatus
 from atcodertools.executils.run_interactive import run_interactive
+from atcodertools.fmtprediction.models.format import Format, SingularPattern
+from atcodertools.fmtprediction.models.format_prediction_result import FormatPredictionResult
+from atcodertools.fmtprediction.models.type import Type
+from atcodertools.fmtprediction.models.variable import Variable
 from atcodertools.tools import envgen, tester
 from atcodertools.tools.models.metadata import Metadata
 from atcodertools.tools.random_tester import prepare_random_test_files, run_random_tests
@@ -40,10 +45,10 @@ class TestRandomTester(unittest.TestCase):
         (self.root / "naive.py").write_text(naive or main)
         (self.root / "generate.py").write_text(generator)
 
-    def run_tests(self, judge=None, main_command=None):
+    def run_tests(self, judge=None, main_command=None, mode="normal"):
         with redirect_stdout(io.StringIO()) as output:
             passed = run_random_tests(self.metadata, self.config, str(self.root), 0.3,
-                                      judge or NormalJudge(), main_command)
+                                      judge or NormalJudge(), main_command, mode=mode)
         return passed, output.getvalue()
 
     def failure(self):
@@ -135,9 +140,45 @@ class TestRandomTester(unittest.TestCase):
                                              "--config", str(config_path), "--iterations", "2"]))
         self.assertIn("Passed all 2 random test cases!", output.getvalue())
 
+    def test_cli_default_is_normal_regardless_of_toml_and_html(self):
+        config_path = self.root / "config.toml"
+        args = ["--random-test", "--dir", str(self.root), "--config", str(config_path)]
+        for old_mode, problem_type in (("judge", "output_validation"), ("interactive", "interactive")):
+            with self.subTest(old_mode=old_mode):
+                self.metadata.problem_type = problem_type
+                self.metadata.save_to(str(self.root / "metadata.json"))
+                config_path.write_text('[random_test]\ngenerator_filename="generate.py"\niterations=1\n'
+                                       'judge_filename="missing_judge.py"\ninteractor_filename="missing_interactor.py"\n'
+                                       'mode="' + old_mode + '"\n')
+                with redirect_stdout(io.StringIO()):
+                    self.assertTrue(tester.main("", args))
+                    self.assertTrue(tester.main("", args + ["--random-test-mode", "normal"]))
+
+    def test_cli_selects_special_modes_without_toml_settings(self):
+        config_path = self.root / "config.toml"
+        config_path.write_text('[random_test]\ngenerator_filename="generate.py"\niterations=1\n')
+        args = ["--random-test", "--dir", str(self.root), "--config", str(config_path)]
+        self.write_python(main="print(15)", naive="print(14)")
+        (self.root / "judge.py").write_text(
+            "import pathlib, sys\nassert int(pathlib.Path(sys.argv[3]).read_text()) == 15\n")
+        self.metadata.save_to(str(self.root / "metadata.json"))
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(tester.main("", args))
+            self.assertTrue(tester.main("", args + ["--random-test-mode", "judge"]))
+            self.assertTrue(tester.main("", args + ["--random-test-mode", "judge", "--judge-exec", "python3 judge.py"]))
+        self.write_interactive()
+        self.metadata.save_to(str(self.root / "metadata.json"))
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(tester.main("", args + ["--random-test-mode", "interactive"]))
+            self.assertTrue(tester.main("", args + ["--random-test-mode", "interactive",
+                                                   "--interactor-exec", "python3 interactor.py"]))
+
     def test_invalid_cli_options(self):
         for args in (["--random-test", "--num", "1"], ["--iterations", "2"],
-                     ["--random-test", "--iterations", "-1"]):
+                     ["--random-test", "--iterations", "-1"],
+                     ["--random-test", "--random-test-mode", "auto"],
+                     ["--random-test", "--judge-exec", "./judge"],
+                     ["--random-test", "--interactor-exec", "./interactor"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 tester.main("", args)
 
@@ -150,19 +191,18 @@ class TestRandomTester(unittest.TestCase):
             "n, expected, actual = [int(pathlib.Path(p).read_text()) for p in sys.argv[1:]]\n"
             "sys.exit(0 if actual in (n*2, n*2+1) and expected == n*2 else 1)\n")
         self.metadata.problem_type = "output_validation"
-        self.assertTrue(self.run_tests()[0])
-        self.config.random_test_config.mode = "normal"
+        self.assertTrue(self.run_tests(mode="judge")[0])
         self.assertFalse(self.run_tests()[0])
 
     def test_judge_rejection_and_timeout(self):
         self.config.random_test_config.judge_filename = "checker.py"
         (self.root / "checker.py").write_text("import sys; print('invalid'); sys.exit(1)")
-        passed, output = self.run_tests()
+        passed, output = self.run_tests(mode="judge")
         self.assertFalse(passed)
         self.assertIn("judge rejected", output)
         self.assertEqual((self.failure() / "judge.txt").read_text(), "invalid\n")
         (self.root / "checker.py").write_text("import time; time.sleep(2)")
-        self.assertFalse(self.run_tests()[0])
+        self.assertFalse(self.run_tests(mode="judge")[0])
 
     def test_non_unique_output_detection_allows_normal_comparison(self):
         self.metadata.problem_type = "output_validation"
@@ -182,12 +222,12 @@ class TestRandomTester(unittest.TestCase):
 
     def test_interactive_dialogue_without_naive(self):
         self.write_interactive()
-        self.assertTrue(self.run_tests()[0])
+        self.assertTrue(self.run_tests(mode="interactive")[0])
 
     def test_interactive_failure_saves_transcript(self):
         self.write_interactive()
         (self.root / "main.py").write_text("input(); print('! 999', flush=True)")
-        self.assertFalse(self.run_tests()[0])
+        self.assertFalse(self.run_tests(mode="interactive")[0])
         failure = self.failure()
         self.assertIn("! 999", (failure / "main.txt").read_text())
         self.assertEqual((failure / "interactor.txt").read_text(), "100\n")
@@ -196,16 +236,16 @@ class TestRandomTester(unittest.TestCase):
     def test_interactive_timeout(self):
         self.write_interactive()
         (self.root / "main.py").write_text("import time; time.sleep(2)")
-        self.assertFalse(self.run_tests()[0])
+        self.assertFalse(self.run_tests(mode="interactive")[0])
         self.assertIn("TLE", (self.failure() / "status.txt").read_text())
 
     def test_interactive_launch_failure_and_missing_interactor(self):
         self.metadata.problem_type = "interactive"
-        self.assertFalse(self.run_tests()[0])
+        self.assertFalse(self.run_tests(mode="interactive")[0])
         self.config.random_test_config.interactor_filename = "interactor.py"
         (self.root / "interactor.py").write_text("pass")
         with patch("atcodertools.tools.random_tester.run_interactive", side_effect=FileNotFoundError):
-            self.assertFalse(self.run_tests()[0])
+            self.assertFalse(self.run_tests(mode="interactive")[0])
 
     def test_interactive_launch_failure_cleans_up_solver(self):
         launched = []
@@ -225,10 +265,9 @@ class TestRandomTester(unittest.TestCase):
             self.assertTrue(stream.closed)
 
     def test_special_mode_validation(self):
-        for mode in ("judge", "interactive"):
+        for mode in ("judge", "interactive", "invalid"):
             with self.subTest(mode=mode):
-                self.config.random_test_config.mode = mode
-                self.assertFalse(self.run_tests()[0])
+                self.assertFalse(self.run_tests(mode=mode)[0])
 
     def test_sample_custom_judge(self):
         (self.root / "in_1.txt").write_text("7\n")
@@ -262,6 +301,21 @@ class TestRandomTester(unittest.TestCase):
                                                  "--judge-exec", "./checker.py"]))
         self.assertEqual(run.call_args.args[0], str(self.root / "main.py"))
 
+    def test_sample_inference_skips_all_default_random_test_helpers(self):
+        for name in ("main.py", "judge.py", "interactor.py", "naive.py", "generate.py"):
+            (self.root / name).write_text("#!/usr/bin/python3\nprint(14)\n")
+            (self.root / name).chmod(0o755)
+        self.metadata.save_to(str(self.root / "metadata.json"))
+        (self.root / "in_1.txt").write_text("7\n")
+        (self.root / "out_1.txt").write_text("14\n")
+        config_path = self.root / "config.toml"
+        config_path.write_text('[random_test]\ngenerator_filename="generate.py"\n')
+        with patch("atcodertools.tools.tester.run_program", return_value=ExecResult(ExecStatus.NORMAL, "14\n", "", 0)) as run:
+            with redirect_stdout(io.StringIO()):
+                self.assertTrue(tester.main("", ["--dir", str(self.root), "--config", str(config_path)]))
+        self.assertEqual(run.call_args.args[0], str(self.root / "main.py"))
+        self.assertEqual(run.call_count, 1)
+
     @unittest.skipUnless(shutil.which("g++"), "g++ is required")
     def test_real_cpp_compilation_and_random_inputs(self):
         # Alternate inputs using a counter so agreement is checked on multiple values.
@@ -292,7 +346,7 @@ class TestRandomTester(unittest.TestCase):
             'return argc==4 && e==n && a==n+1 ? 0:1;}')
         self.metadata.lang = CPP
         self.config.random_test_config = RandomTestConfig(iterations=2, judge_filename="checker.cpp")
-        self.assertTrue(self.run_tests()[0])
+        self.assertTrue(self.run_tests(mode="judge")[0])
         (self.root / "main.cpp").write_text(
             '#include <iostream>\nint main(){int n; std::cin>>n; std::cout<<n*2<<std::endl;}')
         (self.root / "interactor.cpp").write_text(
@@ -301,24 +355,103 @@ class TestRandomTester(unittest.TestCase):
             'if(!(std::cin>>a))return 1; return a==n*2?0:1;}')
         (self.root / "naive.cpp").unlink()
         self.config.random_test_config = RandomTestConfig(iterations=2, interactor_filename="interactor.cpp")
-        self.assertTrue(self.run_tests()[0])
+        self.assertTrue(self.run_tests(mode="interactive")[0])
 
 
 class TestRandomTestGeneration(unittest.TestCase):
+    def test_each_helper_can_use_its_own_template(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            template_dir = root / "templates"
+            template_dir.mkdir()
+            template_paths = {}
+            for name in ("naive", "generator", "judge", "interactor"):
+                path = template_dir / (name + ".cpp")
+                path.write_text("// " + name + " {{mod}}\nint main(int argc,char** argv){\n"
+                                "{% if prediction_success %}{{input_part}}{% endif %}\nreturn 0;\n}")
+                template_paths[name + "_template_file"] = str(path)
+            random_config = RandomTestConfig(enabled=True, **template_paths)
+            config = Config(code_style_config=CodeStyleConfig(workspace_dir=directory),
+                            random_test_config=random_config)
+            format_ = Format()
+            format_.push_back(SingularPattern(Variable("N", None, None, Type.int)))
+            client = Mock()
+            content = Mock(original_html="")
+            content.get_samples.return_value = []
+            client.download_problem_content.return_value = content
+            constants = ProblemConstantSet(mod=7, judge_method=NormalJudge())
+            with patch("atcodertools.tools.envgen.predict_format", return_value=FormatPredictionResult(format_)), \
+                    patch("atcodertools.tools.envgen.predict_constants", return_value=constants):
+                envgen.prepare_procedure(client, Problem(Contest("abc001"), "A", "abc001_1"), config)
+            output_dir = root / "abc001" / "A"
+            for name in ("naive", "generator", "judge", "interactor"):
+                filename = "generate.cpp" if name == "generator" else name + ".cpp"
+                source = (output_dir / filename).read_text()
+                self.assertIn("// " + name + " 7", source)
+                self.assertIn("int main(int argc,char** argv)", source)
+                self.assertEqual("N" in source, name == "naive")
+                (output_dir / filename).write_text("user code")
+            self.assertNotIn("// naive 7", (output_dir / "main.cpp").read_text())
+            prepare_random_test_files(str(output_dir), "new main", constants, config, input_format=format_)
+            for filename in ("naive.cpp", "generate.cpp", "judge.cpp", "interactor.cpp"):
+                self.assertEqual((output_dir / filename).read_text(), "user code")
+
+    def test_template_paths_load_from_toml_and_expand_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("naive", "generator", "judge", "interactor"):
+                (root / (name + ".cpp")).write_text("// " + name + "\nint main(){}")
+            toml = '[random_test]\nenabled=true\n' + "\n".join(
+                name + '_template_file="~/' + name + '.cpp"' for name in ("naive", "generator", "judge", "interactor"))
+            with patch.dict(os.environ, {"HOME": directory}):
+                config = Config.load(io.StringIO(toml), {ConfigType.RANDOM_TEST})
+            for name in ("naive", "generator", "judge", "interactor"):
+                self.assertEqual(getattr(config.random_test_config, name + "_template_file"),
+                                 str(root / (name + ".cpp")))
+
+    def test_invalid_template_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("naive", "generator", "judge", "interactor"):
+                for path in ("", 123, directory, str(Path(directory) / "missing.cpp")):
+                    with self.subTest(name=name, path=path), self.assertRaises(ValueError):
+                        RandomTestConfig(**{name + "_template_file": path})
+
+    def test_custom_template_works_for_a_different_helper_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            template = Path(directory) / "checker-template.py"
+            template.write_text("# Python checker\nprint({{mod}})")
+            config = Config(random_test_config=RandomTestConfig(
+                enabled=True, judge_filename="checker.py", judge_template_file=str(template)))
+            prepare_random_test_files(directory, "main", ProblemConstantSet(mod=7), config)
+            self.assertEqual((Path(directory) / "checker.py").read_text().strip(), "# Python checker\nprint(7)")
+
     def test_default_disabled_and_config_validation(self):
         self.assertFalse(Config().random_test_config.enabled)
         for values in ({"iterations": -1}, {"iterations": True}, {"enabled": "true"},
                        {"generator_filename": "../generate.cpp"}, {"generator_filename": "main.cpp"},
-                       {"generator_filename": "naive.cpp"}, {"generator_filename": "generate.xyz"}):
+                       {"generator_filename": "naive.cpp"}, {"generator_filename": "generate.xyz"},
+                       {"generator_filename": "interactor.cpp"}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 RandomTestConfig(**values)
 
     def test_special_config_validation(self):
-        for values in ({"mode": "invalid"}, {"judge_filename": "main.cpp"},
+        for values in ({"judge_filename": "main.cpp"},
                        {"interactor_filename": "../interactor.cpp"},
-                       {"judge_filename": "judge.cpp", "interactor_filename": "interactor.cpp"}):
+                       {"judge_filename": "interactor.py"}, {"interactor_filename": "judge.py"},
+                       {"judge_filename": ""}, {"interactor_filename": ""},
+                       {"judge_filename": "helper.py", "interactor_filename": "helper.cpp"}):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 RandomTestConfig(**values)
+
+    def test_toml_does_not_store_judging_mode_and_can_generate_both_helpers(self):
+        config = Config.load(io.StringIO('[random_test]\nenabled=true\nmode="interactive"\n'
+                                        'judge_filename="judge.cpp"\ninteractor_filename="interactor.cpp"\n'),
+                             {ConfigType.RANDOM_TEST})
+        self.assertFalse(hasattr(config.random_test_config, "mode"))
+        with tempfile.TemporaryDirectory() as directory:
+            prepare_random_test_files(directory, "solution", ProblemConstantSet(), config)
+            self.assertTrue((Path(directory) / "judge.cpp").exists())
+            self.assertTrue((Path(directory) / "interactor.cpp").exists())
 
     def test_html_detection_and_old_metadata_compatibility(self):
         for html, expected in (
@@ -351,10 +484,11 @@ class TestRandomTestGeneration(unittest.TestCase):
             expected = config.code_style_config.code_generator(
                 CodeGenArgs(template.read_text(), None, constants, config.code_style_config))
             self.assertEqual((root / "generate.cpp").read_text(), expected)
-            for name in ("naive.cpp", "generate.cpp"):
+            for name in ("naive.cpp", "generate.cpp", "judge.cpp", "interactor.cpp"):
+                self.assertTrue((root / name).exists())
                 (root / name).write_text("user code")
             prepare_random_test_files(directory, "new main", constants, config)
-            for name in ("naive.cpp", "generate.cpp"):
+            for name in ("naive.cpp", "generate.cpp", "judge.cpp", "interactor.cpp"):
                 self.assertEqual((root / name).read_text(), "user code")
 
     def test_language_specific_config(self):
@@ -369,20 +503,40 @@ class TestRandomTestGeneration(unittest.TestCase):
             prepare_random_test_files(directory, "solution", ProblemConstantSet(), config)
             self.assertTrue((Path(directory) / "naive.cpp").exists())
             self.assertTrue((Path(directory) / "generator.py").exists())
+            self.assertTrue((Path(directory) / "judge.cpp").exists())
+            self.assertTrue((Path(directory) / "interactor.cpp").exists())
+
+    def test_default_helpers_use_the_solution_language(self):
+        config = Config(code_style_config=CodeStyleConfig(lang="python"),
+                        random_test_config=RandomTestConfig(enabled=True, generator_filename="generate.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            prepare_random_test_files(directory, "solution", ProblemConstantSet(), config)
+            self.assertEqual({p.name for p in Path(directory).iterdir()},
+                             {"naive.py", "generate.py", "judge.py", "interactor.py"})
+
+    def test_custom_judge_and_interactor_filenames_replace_the_defaults(self):
+        config = Config(random_test_config=RandomTestConfig(enabled=True, judge_filename="checker.cpp",
+                                                           interactor_filename="interaction.cpp"))
+        with tempfile.TemporaryDirectory() as directory:
+            prepare_random_test_files(directory, "solution", ProblemConstantSet(), config)
+            self.assertEqual({p.name for p in Path(directory).iterdir()},
+                             {"naive.cpp", "generate.cpp", "checker.cpp", "interaction.cpp"})
 
     def test_gen_creates_helpers_when_enabled(self):
         from atcodertools.fmtprediction.models.format_prediction_result import FormatPredictionResult
-        with tempfile.TemporaryDirectory() as directory:
-            config = Config(code_style_config=CodeStyleConfig(workspace_dir=directory),
-                            random_test_config=RandomTestConfig(enabled=True))
-            problem = Problem(Contest("abc001"), "A", "abc001_1")
-            content = Mock(original_html="")
-            content.get_samples.return_value = []
-            client = Mock()
-            client.download_problem_content.return_value = content
-            with patch("atcodertools.tools.envgen.predict_format", return_value=FormatPredictionResult.empty_result()):
-                envgen.prepare_procedure(client, problem, config)
-            root = Path(directory) / "abc001" / "A"
-            self.assertEqual((root / "main.cpp").read_text(), (root / "naive.cpp").read_text())
-            self.assertTrue((root / "generate.cpp").exists())
-            self.assertTrue((root / "metadata.json").exists())
+        for problem_type in ("batch", "output_validation", "interactive"):
+            with self.subTest(problem_type=problem_type), tempfile.TemporaryDirectory() as directory:
+                config = Config(code_style_config=CodeStyleConfig(workspace_dir=directory),
+                                random_test_config=RandomTestConfig(enabled=True))
+                problem = Problem(Contest("abc001"), "A", "abc001_1")
+                content = Mock(original_html="")
+                content.get_samples.return_value = []
+                client = Mock()
+                client.download_problem_content.return_value = content
+                with patch("atcodertools.tools.envgen.predict_format", return_value=FormatPredictionResult.empty_result()), \
+                        patch("atcodertools.tools.envgen.predict_problem_type", return_value=problem_type):
+                    envgen.prepare_procedure(client, problem, config)
+                root = Path(directory) / "abc001" / "A"
+                self.assertEqual((root / "main.cpp").read_text(), (root / "naive.cpp").read_text())
+                self.assertEqual({p.name for p in root.iterdir()},
+                                 {"main.cpp", "naive.cpp", "generate.cpp", "judge.cpp", "interactor.cpp", "metadata.json"})
