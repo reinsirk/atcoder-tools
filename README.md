@@ -241,7 +241,7 @@ atcoder-tools test --random-test --iterations 0
 
 開始時に3つのプログラムをコンパイルし、入力生成・愚直解・提出用プログラムの順に実行します。`--iterations`はTOMLの`iterations`より優先され、`0`を指定すると不一致またはCtrl+Cまで繰り返します。
 最初の不一致、実行エラー、タイムアウト、generatorの空出力で停止し、入力・各プログラムの出力・標準エラー・実行結果を`random-test-failures/case-番号-識別子/`に保存します。
-通常の判定では出力の完全一致を確認します。小数の許容誤差は通常の`test`と同様にメタデータ、`--judge-type`、`--error-value`で指定できます。`--timeout`は各プログラムの実行時間制限です。
+通常の判定では、半角スペース・タブ・改行（CR・LF）で区切った出力のトークン列を比較します。小数の許容誤差は通常の`test`と同様にメタデータ、`--judge-type`、`--error-value`で指定できます。`--timeout`は各プログラムの実行時間制限です。
 判定方式は実行時の`--random-test-mode normal|judge|interactive`で選び、省略時は常に`normal`になります。
 
 `generator_filename`でファイル名と拡張子を指定できます。例えば`generator.cpp`や`generate.py`を指定すると、拡張子に対応する言語でコンパイル・実行します。

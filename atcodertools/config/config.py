@@ -91,7 +91,8 @@ class Config:
                 lang = config_dic["codestyle"].get("lang", None)
 
         if ConfigType.RANDOM_TEST in get_config_type:
-            random_test_dic = get_config_dic(config_dic, ConfigType.RANDOM_TEST, lang)
+            random_test_dic = get_config_dic(
+                config_dic, ConfigType.RANDOM_TEST, lang)
             # Older configurations may contain mode; only the CLI selects the judging mode.
             random_test_dic.pop("mode", None)
             if args:
@@ -110,16 +111,19 @@ class Config:
                                                                 lang=lang))
             result.code_style_config = CodeStyleConfig(**code_style_config_dic)
             if result.random_test_config.enabled:
+                result.random_test_config.validate_template_files()
                 generator_lang = result.random_test_config.generator_language.name
                 if generator_lang == result.code_style_config.lang.name:
                     result.generator_code_style_config = result.code_style_config
                 else:
-                    generator_style = get_config_dic(config_dic, ConfigType.CODESTYLE, generator_lang)
+                    generator_style = get_config_dic(
+                        config_dic, ConfigType.CODESTYLE, generator_lang)
                     generator_style["lang"] = generator_lang
                     generator_style["template_file"] = config_dic.get("codestyle", {}).get(
                         generator_lang, {}).get(
                             "template_file", result.random_test_config.generator_language.default_template_path)
-                    result.generator_code_style_config = CodeStyleConfig(**generator_style)
+                    result.generator_code_style_config = CodeStyleConfig(
+                        **generator_style)
         if ConfigType.POSTPROCESS in get_config_type:
             postprocess_config_dic = get_config_dic(
                 config_dic, ConfigType.POSTPROCESS)

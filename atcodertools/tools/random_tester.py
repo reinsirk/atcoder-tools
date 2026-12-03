@@ -23,7 +23,7 @@ def prepare_random_test_files(problem_dir, main_source, constants, config, input
         generator_style = (main_style if main_style.lang == generator_lang
                            else CodeStyleConfig(lang=generator_lang.name))
     naive_path = Path(problem_dir) / main_style.lang.get_code_filename("naive")
-    generator_path = Path(problem_dir) / config.random_test_config.generator_filename
+    generator_path = Path(problem_dir) / random_config.generator_filename
 
     def render_source(style, template_file, format_=None):
         template = Path(template_file or style.template_file).read_text()
@@ -35,22 +35,26 @@ def prepare_random_test_files(problem_dir, main_source, constants, config, input
         create_code(source, str(naive_path))
         logger.info("Saved naive source to {}".format(naive_path))
     if not generator_path.exists():
-        source = render_source(generator_style, random_config.generator_template_file)
+        source = render_source(
+            generator_style, random_config.generator_template_file)
         create_code(source, str(generator_path))
         logger.info("Saved generator source to {}".format(generator_path))
     for filename, template_file in (
-            (random_config.judge_filename or main_style.lang.get_code_filename("judge"), random_config.judge_template_file),
+            (random_config.judge_filename or main_style.lang.get_code_filename(
+                "judge"), random_config.judge_template_file),
             (random_config.interactor_filename or main_style.lang.get_code_filename("interactor"), random_config.interactor_template_file)):
         if not (Path(problem_dir) / filename).exists():
             language = source_language(filename)
-            style = main_style if main_style.lang == language else CodeStyleConfig(lang=language.name)
+            style = main_style if main_style.lang == language else CodeStyleConfig(
+                lang=language.name)
             source = render_source(style, template_file)
             create_code(source, str(Path(problem_dir) / filename))
             logger.info("Saved judge source to {}".format(filename))
 
 
 def _run(command, input_path, timeout, cwd, args=None):
-    result = run_program(command, str(input_path), timeout, args=args, current_working_dir=cwd)
+    result = run_program(command, str(input_path), timeout,
+                         args=args, current_working_dir=cwd)
     # TimeoutExpired can return bytes even with universal_newlines=True.
     for field in ("output", "stderr"):
         value = getattr(result, field)
@@ -63,7 +67,8 @@ def _run(command, input_path, timeout, cwd, args=None):
 def _save_failure(cwd, input_path, results, case_number):
     root = Path(cwd) / "random-test-failures"
     root.mkdir(exist_ok=True)
-    target = Path(tempfile.mkdtemp(prefix="case-{}-".format(case_number), dir=str(root)))
+    target = Path(tempfile.mkdtemp(
+        prefix="case-{}-".format(case_number), dir=str(root)))
     shutil.copyfile(input_path, target / "input.txt")
     for name, result in results.items():
         (target / (name + ".txt")).write_text(result.output)
@@ -89,18 +94,21 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
     interactor_source = None
     if mode == "normal":
         if judge_command or interactor_command:
-            logger.error("Normal mode cannot use a judge or interactor command; select --random-test-mode")
+            logger.error(
+                "Normal mode cannot use a judge or interactor command; select --random-test-mode")
             return False
     elif mode == "judge":
         if interactor_command:
             logger.error("Judge mode cannot use an interactor command")
             return False
-        judge_source = random_config.judge_filename or metadata.lang.get_code_filename("judge")
+        judge_source = random_config.judge_filename or metadata.lang.get_code_filename(
+            "judge")
     elif mode == "interactive":
         if judge_command:
             logger.error("Interactive mode cannot use a judge command")
             return False
-        interactor_source = random_config.interactor_filename or metadata.lang.get_code_filename("interactor")
+        interactor_source = random_config.interactor_filename or metadata.lang.get_code_filename(
+            "interactor")
     else:
         logger.error("Random-test mode must be normal, judge or interactive")
         return False
@@ -125,7 +133,8 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
             # The solution's custom compiler command also applies to same-language helpers.
             custom_command = config.tester_config.compile_command if lang == metadata.lang else None
             if name != "main" and custom_command and "{filename}" not in custom_command:
-                logger.warning("Custom compile_command has no {{filename}}; using the default compiler for {}".format(name))
+                logger.warning(
+                    "Custom compile_command has no {{filename}}; using the default compiler for {}".format(name))
                 custom_command = None
             _compile(lang.get_code_filename(name), lang.get_exec_filename(name),
                      lang.get_compile_command(name, custom_command), cwd,
@@ -138,9 +147,11 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
     naive_command = metadata.lang.get_test_command("naive")
     generator_command = generator_lang.get_test_command(generator_name)
     if judge_source and judge_command is None:
-        judge_command = source_language(judge_source).get_test_command(Path(judge_source).stem)
+        judge_command = source_language(
+            judge_source).get_test_command(Path(judge_source).stem)
     if interactor_source and interactor_command is None:
-        interactor_command = source_language(interactor_source).get_test_command(Path(interactor_source).stem)
+        interactor_command = source_language(
+            interactor_source).get_test_command(Path(interactor_source).stem)
     case_number = 0
     try:
         with tempfile.TemporaryDirectory(prefix="atcoder-random-test-") as working_dir:
@@ -153,11 +164,13 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
                 input_path.write_text(generated.output)
                 results = {"generator": generated}
                 if generated.status != ExecStatus.NORMAL or not generated.output.strip():
-                    print("# random case {} ... generator failed or produced empty input".format(case_number))
+                    print("# random case {} ... generator failed or produced empty input".format(
+                        case_number))
                     _save_failure(cwd, input_path, results, case_number)
                     return False
                 if interactive:
-                    actual, interaction = run_interactive(main_command, interactor_command, input_path, timeout, cwd)
+                    actual, interaction = run_interactive(
+                        main_command, interactor_command, input_path, timeout, cwd)
                     results.update(main=actual, interactor=interaction)
                     correct = actual.status == ExecStatus.NORMAL and interaction.status == ExecStatus.NORMAL
                     status = "interactive failure"
@@ -169,9 +182,11 @@ def run_random_tests(metadata, config, cwd, timeout, judge_method, main_command=
                     _save_failure(cwd, input_path, results, case_number)
                     return False
                 if case_number % 100 == 0:
-                    print("Passed {} random test cases".format(case_number), flush=True)
+                    print("Passed {} random test cases".format(
+                        case_number), flush=True)
     except KeyboardInterrupt:
-        print("Random testing interrupted after {} completed cases".format(case_number - 1))
+        print("Random testing interrupted after {} completed cases".format(
+            case_number - 1))
         return False
     except OSError as error:
         logger.error("Unable to run random tests: {}".format(error))

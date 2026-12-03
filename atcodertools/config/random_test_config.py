@@ -15,9 +15,11 @@ class RandomTestConfig:
         self.enabled = enabled
         self.generator_language = source_language(generator_filename)
         if Path(generator_filename).stem in ("main", "naive", "judge", "interactor"):
-            raise ValueError("generator_filename must differ from main, naive, judge and interactor")
+            raise ValueError(
+                "generator_filename must differ from main, naive, judge and interactor")
         if type(iterations) is not int or iterations < 0:
-            raise ValueError("iterations must be a non-negative integer (0 means unlimited)")
+            raise ValueError(
+                "iterations must be a non-negative integer (0 means unlimited)")
         self.generator_filename = generator_filename
         self.iterations = iterations
         names = {"main", "naive", Path(generator_filename).stem}
@@ -25,7 +27,8 @@ class RandomTestConfig:
                          interactor_filename if interactor_filename is not None else "interactor.cpp"):
             source_language(filename)
             if Path(filename).stem in names:
-                raise ValueError("Random-test program filenames must have different stems")
+                raise ValueError(
+                    "Random-test program filenames must have different stems")
             names.add(Path(filename).stem)
         self.judge_filename = judge_filename
         self.interactor_filename = interactor_filename
@@ -34,17 +37,24 @@ class RandomTestConfig:
                            ("judge_template_file", judge_template_file),
                            ("interactor_template_file", interactor_template_file)):
             if path is not None and (not isinstance(path, str) or not path):
-                raise ValueError("{} must be a template file path".format(name))
-            path = normalize_path(path)
+                raise ValueError(
+                    "{} must be a template file path".format(name))
+            setattr(self, name, normalize_path(path))
+
+    def validate_template_files(self):
+        for name in ("naive_template_file", "generator_template_file",
+                     "judge_template_file", "interactor_template_file"):
+            path = getattr(self, name)
             if path is not None and not Path(path).is_file():
-                raise ValueError("{}: template file not found: {}".format(name, path))
-            setattr(self, name, path)
+                raise ValueError(
+                    "{}: template file not found: {}".format(name, path))
 
 
 def source_language(filename):
     if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z0-9]+", filename):
         raise ValueError("Expected a source filename, e.g. generate.cpp")
-    language = next((lang for lang in ALL_LANGUAGES if lang.extension == Path(filename).suffix[1:]), None)
+    language = next((lang for lang in ALL_LANGUAGES if lang.extension == Path(
+        filename).suffix[1:]), None)
     if language is None:
         raise ValueError("Unsupported source extension: {}".format(filename))
     return language

@@ -44,7 +44,8 @@ def run_interactive(main_command, interactor_command, input_path, timeout, cwd):
         channels = ((main.stdout, interactor.stdin), (interactor.stdout, main.stdin),
                     (main.stderr, None), (interactor.stderr, None))
         for index, (source, destination) in enumerate(channels):
-            thread = threading.Thread(target=relay, args=(source, destination, streams[index]), daemon=True)
+            thread = threading.Thread(target=relay, args=(
+                source, destination, streams[index]), daemon=True)
             threads.append(thread)
             thread.start()
         while any(process.poll() is None for process in processes):

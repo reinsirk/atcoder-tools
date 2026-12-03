@@ -170,7 +170,8 @@ def run_for_samples(exec_file: str, sample_pair_list: List[Tuple[str, str]], tim
             print('{}\n'.format(build_details_str(
                 exec_res, in_sample_file, out_sample_file)))
             if judge_result:
-                print("[Judge: {}]\n{}{}".format(judge_result.status.value, judge_result.output, judge_result.stderr))
+                print("[Judge: {}]\n{}{}".format(
+                    judge_result.status.value, judge_result.output, judge_result.stderr))
 
         if knock_out and not is_correct:
             print('Stop testing ...')
@@ -388,13 +389,17 @@ def main(prog, args) -> bool:
 
     args = parser.parse_args(args)
     if args.random_test and args.num is not None:
-        parser.error("--num cannot be combined with --random-test; use --iterations")
+        parser.error(
+            "--num cannot be combined with --random-test; use --iterations")
     if args.iterations is not None and (not args.random_test or args.iterations < 0):
-        parser.error("--iterations requires --random-test and a non-negative integer")
+        parser.error(
+            "--iterations requires --random-test and a non-negative integer")
     if (args.interactor_exec or args.random_test_mode != "normal") and not args.random_test:
-        parser.error("--interactor-exec and --random-test-mode require --random-test")
+        parser.error(
+            "--interactor-exec and --random-test-mode require --random-test")
     if args.random_test and args.random_test_mode == "normal" and (args.judge_exec or args.interactor_exec):
-        parser.error("Normal mode cannot be combined with --judge-exec or --interactor-exec")
+        parser.error(
+            "Normal mode cannot be combined with --judge-exec or --interactor-exec")
     if args.random_test_mode == "judge" and args.interactor_exec:
         parser.error("Judge mode cannot be combined with --interactor-exec")
     if args.random_test_mode == "interactive" and args.judge_exec:
@@ -414,7 +419,8 @@ def main(prog, args) -> bool:
     # TODO: https://github.com/kyuridenamida/atcoder-tools/issues/177
 
     with open(args.config, "r") as f:
-        config = Config.load(f, {ConfigType.TESTER, ConfigType.RANDOM_TEST}, args, lang.name)
+        config = Config.load(
+            f, {ConfigType.TESTER, ConfigType.RANDOM_TEST}, args, lang.name)
 
     if args.timeout is None:
         if metadata.timeout_ms is None:
@@ -470,7 +476,8 @@ def main(prog, args) -> bool:
             os.path.join(args.dir, "judge.exe"),
             os.path.join(args.dir, lang.get_code_filename("naive")),
             os.path.join(args.dir, lang.get_exec_filename("naive")),
-            os.path.join(args.dir, config.random_test_config.generator_filename),
+            os.path.join(
+                args.dir, config.random_test_config.generator_filename),
             os.path.join(args.dir, config.random_test_config.generator_language.get_exec_filename(
                 Path(config.random_test_config.generator_filename).stem))
         ]
@@ -479,7 +486,8 @@ def main(prog, args) -> bool:
             excluded_exec_files.extend([os.path.join(args.dir, filename), os.path.join(
                 args.dir, source_language(filename).get_exec_filename(Path(filename).stem))])
         if args.judge_exec:
-            excluded_exec_files.extend(os.path.join(args.dir, token) for token in args.judge_exec.split(" "))
+            excluded_exec_files.extend(os.path.join(
+                args.dir, token) for token in args.judge_exec.split(" "))
         exec_file = infer_exec_file(
             glob.glob(os.path.join(glob.escape(args.dir), '*')), excluded_exec_files)
         logger.info("Inferred exec file: {}".format(exec_file))

@@ -123,9 +123,11 @@ def prepare_procedure(atcoder_client: AtCoderClient,
                 new_path))
 
     constants = predict_constants(content.original_html)
-    problem_type = predict_problem_type(content.original_html) if config.random_test_config.enabled else "batch"
+    problem_type = predict_problem_type(
+        content.original_html) if config.random_test_config.enabled else "batch"
     if problem_type != "batch":
-        emit_info("Detected {} problem; select the appropriate random-test judging mode".format(problem_type))
+        emit_info(
+            "Detected {} problem; select the appropriate random-test judging mode".format(problem_type))
 
     try:
         prediction_result = predict_format(content)
